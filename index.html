@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>手势粒子爱心交互</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body {
+            width: 100%; height: 100%; overflow: hidden;
+            background: #000000;
+            font-family: sans-serif;
+            touch-action: none;
+        }
+        #canvas-container {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 1;
+        }
+        #video {
+            position: fixed; top: 20px; right: 20px;
+            width: 160px; height: 120px;
+            border-radius: 10px;
+            transform: scaleX(-1); object-fit: cover;
+            z-index: 10;
+            background: rgba(0,0,0,0.3);
+            backdrop-filter: blur(10px);
+            -webkit-backdrop-filter: blur(10px);
+            box-shadow: 
+                0 0 20px rgba(255,255,255,0.5),
+                0 0 40px rgba(255,255,255,0.3),
+                inset 0 0 20px rgba(255,255,255,0.1);
+            border: 3px solid transparent;
+            background-image: linear-gradient(rgba(0,0,0,0.3),rgba(0,0,0,0.3)),
+                              linear-gradient(90deg, #ffffff, #ffffff, #ffffff);
+            background-origin: border-box;
+            background-clip: padding-box, border-box;
+        }
+        #skeleton-canvas {
+            position: fixed; top: 20px; right: 20px;
+            width: 160px; height: 120px;
+            border-radius: 10px;
+            transform: scaleX(-1);
+            z-index: 11;
+            pointer-events: none;
+        }
+        #gesture-status {
+            position: fixed; top: 20px; left: 20px;
+            color: #ffffff; font-size: 16px;
+            z-index: 20; text-shadow: 0 0 10px #ffffff;
+        }
+        #color-menu {
+            position: fixed; top: 160px; right: 20px;
+            background: transparent;
+            border: 1px solid rgba(255,255,255,0.4);
+            border-radius: 12px;
+            padding: 0 15px;
+            z-index: 20;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            overflow: hidden;
+            max-height: 20px;
+            transition: all 0.4s ease;
+        }
+        #color-menu.expanded {
+            max-height: 200px;
+            padding: 15px;
+        }
+        #color-toggle {
+            width: 100%;
+            height: 40px;
+            background: transparent;
+            border: none;
+            color: #fff;
+            font-size: 14px;
+            cursor: pointer;
+            text-shadow: 0 0 5px rgba(0,0,0,0.8);
+            transition: transform 0.3s ease;
+        }
+        #color-toggle:active {
+            transform: scale(0.95);
+        }
+        .color-slider-container {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .color-slider-label {
+            width: 15px;
+            font-size: 12px;
+            color: #fff;
+            text-shadow: 0 0 5px rgba(0,0,0,0.8);
+        }
+        .color-slider {
+            width: 100px;
+            height: 8px;
+            -webkit-appearance: none;
+            border-radius: 4px;
+            outline: none;
+            background: rgba(0,0,0,0.3);
+        }
+        .color-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            background: #fff;
+            cursor: pointer;
+            box-shadow: 0 0 5px rgba(255,255,255,0.5);
+        }
+        #r-slider { background: linear-gradient(to right, rgba(0,0,0,0.3), #f00); }
+        #g-slider { background: linear-gradient(to right, rgba(0,0,0,0.3), #0f0); }
+        #b-slider { background: linear-gradient(to right, rgba(0,0,0,0.3), #00f); }
+        .color-preview {
+            width: 100%;
+            height: 30px;
+            border-radius: 6px;
+            border: 1px solid rgba(255,255,255,0.3);
+            margin-top: 5px;
+            background: rgba(255,255,255,0.1);
+            box-shadow: 0 0 10px rgba(255,255,255,0.1);
+        }
+        #permission-warning {
+            position: fixed; top: 50%; left: 50%;
+            transform: translate(-50%,-50%);
+            background: #000; border: 2px solid #ffffff;
+            color: #fff; padding: 30px; border-radius: 16px;
+            text-align: center; z-index: 9999;
+        }
+        #permission-btn {
+            margin-top: 15px; padding: 10px 25px;
+            background: linear-gradient(90deg,#00ffff,#ff00ff);
+            border: none; border-radius: 20px;
+            font-weight: bold; cursor: pointer;
+        }
+        @media (max-width: 600px) {
+            #video { width: 100px; height: 75px; top: 10px; right: 10px; }
+            #skeleton-canvas { width: 100px; height: 75px; top: 10px; right: 10px; }
+            #gesture-status { font-size: 12px; top: 10px; left: 10px; }
+            #color-menu { top: 100px; right: 10px; }
+        }
+    </style>
+</head>
+<body>
+    <div id="gesture-status">等待手势...</div>
+    <div id="canvas-container"></div>
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="skeleton-canvas"></canvas>
+
+    <div id="color-menu">
+        <button id="color-toggle">颜色 ▾</button>
+        <div class="color-slider-container">
+            <span class="color-slider-label">R</span>
+            <input type="range" id="r-slider" class="color-slider" min="0" max="255" value="255">
+        </div>
+        <div class="color-slider-container">
+            <span class="color-slider-label">G</span>
+            <input type="range" id="g-slider" class="color-slider" min="0" max="255" value="255">
+        </div>
+        <div class="color-slider-container">
+            <span class="color-slider-label">B</span>
+            <input type="range" id="b-slider" class="color-slider" min="0" max="255" value="255">
+        </div>
+        <div id="color-preview" class="color-preview" style="background:#fff"></div>
+    </div>
+
+    <div id="permission-warning">
+        <h2>摄像头权限</h2>
+        <p>握拳聚爱心 · 摊开恢复粒子</p>
+        <button id="permission-btn">允许开启</button>
+    </div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1646424915/hands.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1640029074/camera_utils.min.js"></script>
+
+<script>
+let currentColor = 0x00ffff;
+let isFist = false;
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+document.getElementById('canvas-container').appendChild(renderer.domElement);
+camera.position.z = 5;
+
+let cameraAngle = 0;
+let heartAngle = 0;
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+const pointLight = new THREE.PointLight(0x00ffff, 1, 50);
+pointLight.position.set(0, 0, 10);
+scene.add(pointLight);
+const pointLight2 = new THREE.PointLight(0xff00ff, 0.5, 50);
+pointLight2.position.set(-10, -10, 5);
+scene.add(pointLight2);
+
+const starField = new THREE.BufferGeometry();
+const starPositions = new Float32Array(2000 * 3);
+const starColors = new Float32Array(2000 * 3);
+for (let i = 0; i < 2000; i++) {
+    const theta = Math.random() * Math.PI * 2;
+    const phi = Math.acos(2 * Math.random() - 1);
+    const r = 50 + Math.random() * 50;
+    starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+    starPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+    starPositions[i * 3 + 2] = r * Math.cos(phi);
+    
+    const brightness = 0.3 + Math.random() * 0.7;
+    starColors[i * 3] = brightness;
+    starColors[i * 3 + 1] = brightness;
+    starColors[i * 3 + 2] = brightness;
+}
+starField.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+starField.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
+const starMaterial = new THREE.PointsMaterial({
+    size: 0.15,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.8
+});
+const stars = new THREE.Points(starField, starMaterial);
+scene.add(stars);
+
+const particleCount = 3500;
+
+function getHeartPoints(count) {
+    const points = [];
+    const maxAttempts = count * 200;
+    
+    function heartFunction(x, y, z) {
+        return Math.pow(x * x + 3 * y * y + z * z - 10, 3) - (5 * x * x * Math.pow(z, 3) + y * y * Math.pow(z, 3));
+    }
+
+    for (let i = 0; i < maxAttempts && points.length < count; i++) {
+        // 在3D空间中随机采样方向和起点
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        const startR = 8 + Math.random() * 4;
+        
+        const startX = startR * Math.sin(phi) * Math.cos(theta);
+        const startY = startR * Math.sin(phi) * Math.sin(theta);
+        const startZ = startR * Math.cos(phi);
+        
+        // 光线追踪找到表面交点
+        const step = 0.1;
+        let x = startX, y = startY, z = startZ;
+        let prevValue = heartFunction(x, y, z);
+        
+        for (let j = 0; j < 150; j++) {
+            x -= step * (x / startR);
+            y -= step * (y / startR);
+            z -= step * (z / startR);
+            
+            const value = heartFunction(x, y, z);
+            
+            // 找到穿过表面的点
+            if (prevValue * value < 0) {
+                // 在交点附近添加一点随机扰动
+                const noiseX = (Math.random() - 0.5) * 0.2;
+                const noiseY = (Math.random() - 0.5) * 0.2;
+                const noiseZ = (Math.random() - 0.5) * 0.2;
+                
+                points.push({
+                    x: (x + noiseX) * 0.625,
+                    y: (z + noiseZ) * 0.625,
+                    z: (y + noiseY) * 0.625
+                });
+                break;
+            }
+            prevValue = value;
+        }
+    }
+
+    return points;
+}
+const heartPoints = getHeartPoints(particleCount);
+const pos = new Float32Array(particleCount * 3);
+const vel = new Float32Array(particleCount * 3);
+
+for (let i = 0; i < particleCount; i++) {
+    pos[i*3] = (Math.random() - 0.5) * 8;
+    pos[i*3+1] = (Math.random() - 0.5) * 8;
+    pos[i*3+2] = (Math.random() - 0.5) * 8;
+    vel[i*3] = vel[i*3+1] = vel[i*3+2] = 0;
+}
+
+function createGlowTexture(color) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+    
+    const centerX = canvas.width / 2;
+    const centerY = canvas.height / 2;
+    const gradient = ctx.createRadialGradient(centerX, centerY, 0, centerX, centerY, canvas.width / 2);
+    
+    gradient.addColorStop(0, color);
+    gradient.addColorStop(0.15, color);
+    gradient.addColorStop(0.3, color.replace(')', ', 0.9)').replace('rgb', 'rgba'));
+    gradient.addColorStop(0.5, color.replace(')', ', 0.5)').replace('rgb', 'rgba'));
+    gradient.addColorStop(0.7, color.replace(')', ', 0.2)').replace('rgb', 'rgba'));
+    gradient.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    
+    return new THREE.CanvasTexture(canvas);
+}
+
+const glowTextures = {
+    star: createGlowTexture('rgb(255, 255, 255)'),
+    red: createGlowTexture('rgb(255, 34, 34)'),
+    gold: createGlowTexture('rgb(255, 255, 136)'),
+    green: createGlowTexture('rgb(0, 170, 0)'),
+    default: createGlowTexture('rgb(255, 255, 255)'),
+    silver: createGlowTexture('rgb(200, 200, 200)'),
+    blue: createGlowTexture('rgb(100, 150, 255)'),
+    pink: createGlowTexture('rgb(255, 150, 200)'),
+    cyan: createGlowTexture('rgb(100, 255, 255)')
+};
+
+const particleMeshes = [];
+for (let i = 0; i < particleCount; i++) {
+    const material = new THREE.SpriteMaterial({
+        map: glowTextures.default,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        color: currentColor
+    });
+    const sprite = new THREE.Sprite(material);
+    sprite.scale.set(0.12, 0.12, 1);
+    sprite.position.set(pos[i*3], pos[i*3+1], pos[i*3+2]);
+    scene.add(sprite);
+    particleMeshes.push(sprite);
+}
+
+const video = document.getElementById('video');
+window.video = video;
+const gestureStatus = document.getElementById('gesture-status');
+let handX = 0, handY = 0, handZ = 0;
+let prevHandX = 0, prevHandY = 0;
+let handVelX = 0, handVelY = 0;
+let fingerCount = 0;
+let lastFingerCount = 0;
+let stableFingerCount = 0;
+let stabilityCounter = 0;
+const STABILITY_THRESHOLD = 3;
+
+const snowCount = 500;
+const snowGeometry = new THREE.BufferGeometry();
+const snowPositions = new Float32Array(snowCount * 3);
+const snowVelocities = new Float32Array(snowCount * 3);
+
+for (let i = 0; i < snowCount; i++) {
+    snowPositions[i * 3] = (Math.random() - 0.5) * 10;
+    snowPositions[i * 3 + 1] = Math.random() * 8 + 2;
+    snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 10;
+    
+    snowVelocities[i * 3] = (Math.random() - 0.5) * 0.02;
+    snowVelocities[i * 3 + 1] = -0.02 - Math.random() * 0.03;
+    snowVelocities[i * 3 + 2] = (Math.random() - 0.5) * 0.02;
+}
+
+snowGeometry.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+
+const snowMaterial = new THREE.PointsMaterial({
+    color: 0xFFFFFF,
+    size: 0.03,
+    transparent: true,
+    opacity: 0.8,
+    blending: THREE.AdditiveBlending
+});
+
+const snowParticles = new THREE.Points(snowGeometry, snowMaterial);
+snowParticles.visible = false;
+scene.add(snowParticles);
+
+const hands = new Hands({
+    locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+});
+hands.setOptions({
+    maxNumHands: 2,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.7,
+    minTrackingConfidence: 0.6
+});
+
+let isTwoHands = false;
+let isTwoFists = false;
+let saturnAngle = 0;
+let ringAngle = 0;
+let treeAngle = 0;
+let treeConvergeProgress = 0;
+let lastTwoFistsTime = 0;
+
+function getChristmasTreePoints(count) {
+    const points = [];
+    const treeHeight = 4;
+    const baseRadius = 1.8;
+    
+    for (let i = 0; i < count; i++) {
+        const rand = Math.random();
+        
+        if (rand < 0.65) {
+            const progress = Math.random();
+            const y = -treeHeight/2 + treeHeight * progress;
+            const radius = baseRadius * Math.pow((1 - progress), 0.8);
+            const angle = Math.random() * Math.PI * 2;
+            const r = Math.random() * radius;
+            const x = Math.cos(angle) * r;
+            const z = Math.sin(angle) * r;
+            
+            points.push({
+                x: x,
+                y: y,
+                z: z,
+                color: 'green'
+            });
+        } else if (rand < 0.8) {
+            const progress = Math.random();
+            const y = -treeHeight/2 + treeHeight * progress;
+            const radius = baseRadius * Math.pow((1 - progress), 0.75);
+            const angle = Math.random() * Math.PI * 2;
+            const r = Math.random() * radius;
+            const x = Math.cos(angle) * r;
+            const z = Math.sin(angle) * r;
+            
+            points.push({
+                x: x,
+                y: y,
+                z: z,
+                color: 'red'
+            });
+        } else if (rand < 0.92) {
+            const progress = Math.random();
+            const y = -treeHeight/2 + treeHeight * progress;
+            const radius = baseRadius * Math.pow((1 - progress), 0.75);
+            const angle = Math.random() * Math.PI * 2;
+            const r = Math.random() * radius;
+            const x = Math.cos(angle) * r;
+            const z = Math.sin(angle) * r;
+            
+            points.push({
+                x: x,
+                y: y,
+                z: z,
+                color: 'gold'
+            });
+        } else if (rand < 0.97) {
+            // 亮片粒子 - 随机颜色闪烁
+            const progress = Math.random();
+            const y = -treeHeight/2 + treeHeight * progress;
+            const radius = baseRadius * Math.pow((1 - progress), 0.75);
+            const angle = Math.random() * Math.PI * 2;
+            const r = Math.random() * radius;
+            const x = Math.cos(angle) * r;
+            const z = Math.sin(angle) * r;
+            
+            const sparkleColors = ['silver', 'blue', 'pink', 'cyan'];
+            const randomColor = sparkleColors[Math.floor(Math.random() * sparkleColors.length)];
+            
+            points.push({
+                x: x,
+                y: y,
+                z: z,
+                color: randomColor
+            });
+        } else {
+            const starCenterY = treeHeight / 2 + 0.4;
+            const starSize = 0.3;
+            
+            // 生成实心五角星内的均匀分布点
+            const t = Math.random();
+            const angle = Math.random() * Math.PI * 2;
+            
+            // 五角星极坐标方程
+            const k = 5;
+            const r = starSize * (0.5 + 0.5 * Math.sin(k * angle)) * (0.3 + 0.7 * t);
+            
+            const starX = Math.cos(angle) * r;
+            const starY = starCenterY + Math.sin(angle) * r * 0.8;
+            const starZ = (Math.random() - 0.5) * 0.1;
+            
+            points.push({
+                x: starX,
+                y: starY,
+                z: starZ,
+                color: 'star'
+            });
+        }
+    }
+    
+    return points;
+}
+
+function getSaturnPoints(count) {
+    const points = [];
+    const sphereCount = Math.floor(count * 0.4);
+    const ringCount = count - sphereCount;
+
+    for (let i = 0; i < sphereCount; i++) {
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos(2 * Math.random() - 1);
+        // 使用立方函数让粒子集中在表面
+        const r = 0.35 + Math.pow(Math.random(), 4) * 0.25;
+        points.push({
+            x: r * Math.sin(phi) * Math.cos(theta),
+            y: r * Math.sin(phi) * Math.sin(theta),
+            z: r * Math.cos(phi)
+        });
+    }
+
+    for (let i = 0; i < ringCount; i++) {
+        const theta = Math.random() * Math.PI * 2;
+        const r = 0.8 + Math.random() * 0.6;
+        const height = (Math.random() - 0.5) * 0.06;
+        points.push({
+            x: r * Math.cos(theta),
+            y: height,
+            z: r * Math.sin(theta)
+        });
+    }
+
+    return points;
+}
+
+const saturnPoints = getSaturnPoints(particleCount);
+const christmasTreePoints = getChristmasTreePoints(particleCount);
+
+const skeletonCanvas = document.getElementById('skeleton-canvas');
+const skeletonCtx = skeletonCanvas.getContext('2d');
+skeletonCanvas.width = 160;
+skeletonCanvas.height = 120;
+
+const connections = [
+    [0, 1], [1, 2], [2, 3], [3, 4],
+    [0, 5], [5, 6], [6, 7], [7, 8],
+    [0, 9], [9, 10], [10, 11], [11, 12],
+    [0, 13], [13, 14], [14, 15], [15, 16],
+    [0, 17], [17, 18], [18, 19], [19, 20],
+    [5, 9], [9, 13], [13, 17]
+];
+
+hands.onResults(results => {
+    skeletonCtx.clearRect(0, 0, skeletonCanvas.width, skeletonCanvas.height);
+
+    if (!results.multiHandLandmarks || !results.multiHandLandmarks.length) {
+        gestureStatus.textContent = "未检测到手";
+        isFist = false;
+        isTwoHands = false;
+        return;
+    }
+    isTwoHands = results.multiHandLandmarks.length >= 2;
+
+    results.multiHandLandmarks.forEach(lm => {
+        connections.forEach(([start, end]) => {
+            const x1 = lm[start].x * skeletonCanvas.width;
+            const y1 = lm[start].y * skeletonCanvas.height;
+            const x2 = lm[end].x * skeletonCanvas.width;
+            const y2 = lm[end].y * skeletonCanvas.height;
+            
+            skeletonCtx.beginPath();
+            skeletonCtx.strokeStyle = '#00ffff';
+            skeletonCtx.lineWidth = 2;
+            skeletonCtx.moveTo(x1, y1);
+            skeletonCtx.lineTo(x2, y2);
+            skeletonCtx.stroke();
+        });
+
+        lm.forEach(point => {
+            const x = point.x * skeletonCanvas.width;
+            const y = point.y * skeletonCanvas.height;
+            
+            skeletonCtx.beginPath();
+            skeletonCtx.fillStyle = '#ff00ff';
+            skeletonCtx.arc(x, y, 4, 0, Math.PI * 2);
+            skeletonCtx.fill();
+            
+            skeletonCtx.beginPath();
+            skeletonCtx.fillStyle = '#ffffff';
+            skeletonCtx.arc(x, y, 2, 0, Math.PI * 2);
+            skeletonCtx.fill();
+        });
+    });
+
+    let centerX = 0, centerY = 0, centerZ = 0;
+    results.multiHandLandmarks.forEach(lm => {
+        centerX += -(0.5 - lm[9].x) * 8;
+        centerY += (0.5 - lm[9].y) * 8;
+        centerZ += lm[9].z * 15;
+    });
+    centerX /= results.multiHandLandmarks.length;
+    centerY /= results.multiHandLandmarks.length;
+    centerZ /= results.multiHandLandmarks.length;
+
+    if(isTwoHands){
+        handX = centerX;
+        handY = centerY;
+        handZ = centerZ;
+    }
+    const lm = results.multiHandLandmarks[0];
+    prevHandX = handX;
+    prevHandY = handY;
+    handX = (0.5 - lm[8].x) * 8;
+    handY = (0.5 - lm[8].y) * 8;
+    handVelX = handX - prevHandX;
+    handVelY = handY - prevHandY;
+
+    const tipIds = [4, 8, 12, 16, 20];
+    
+    let extendedCnt = 0;
+    tipIds.forEach(id => {
+        const tip = lm[id];
+        const pip = lm[id - 2];
+        const d = Math.hypot(tip.x - pip.x, tip.y - pip.y);
+        if (d > 0.1) extendedCnt++;
+    });
+    
+    if (extendedCnt === lastFingerCount) {
+        stabilityCounter++;
+    } else {
+        stabilityCounter = 0;
+        lastFingerCount = extendedCnt;
+    }
+    
+    if (stabilityCounter >= STABILITY_THRESHOLD) {
+        stableFingerCount = extendedCnt;
+    }
+    
+    fingerCount = stableFingerCount;
+    
+    isFist = fingerCount <= 1;
+    isOneFinger = false;
+    isTwoFingers = false;
+
+    isTwoFists = false;
+    if(isTwoHands && results.multiHandLandmarks.length >= 2) {
+        const lm2 = results.multiHandLandmarks[1];
+        
+        let extendedCnt2 = 0;
+        tipIds.forEach(id => {
+            const tip = lm2[id];
+            const pip = lm2[id - 2];
+            const d = Math.hypot(tip.x - pip.x, tip.y - pip.y);
+            if (d > 0.1) extendedCnt2++;
+        });
+        
+        isTwoFists = fingerCount <= 1 && extendedCnt2 <= 1;
+    }
+
+    gestureStatus.textContent = isTwoFists ? "圣诞树 🎄" : (isTwoHands ? "土星 🪐" : (isFist ? "握拳 ❤️" : "摊开 ✋"));
+});
+
+const cameraUtils = new Camera(video, {
+    onFrame: async () => await hands.send({ image: video }),
+    facingMode: "user"
+});
+
+document.getElementById('permission-btn').addEventListener('click', async () => {
+    await cameraUtils.start();
+    document.getElementById('permission-warning').style.display = 'none';
+});
+
+window.addEventListener('load', async () => {
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+            audio: false
+        });
+        stream.getTracks().forEach(track => track.stop());
+        await cameraUtils.start();
+        document.getElementById('permission-warning').style.display = 'none';
+    } catch (e) {
+        console.log('需要用户授权摄像头');
+    }
+});
+
+const rSlider = document.getElementById('r-slider');
+const gSlider = document.getElementById('g-slider');
+const bSlider = document.getElementById('b-slider');
+const colorPreview = document.getElementById('color-preview');
+
+function updateColor() {
+    const r = parseInt(rSlider.value);
+    const g = parseInt(gSlider.value);
+    const b = parseInt(bSlider.value);
+    const hex = (r << 16) | (g << 8) | b;
+    currentColor = hex;
+    particleMeshes.forEach(m => {
+        m.material.map = glowTextures.default;
+        m.material.color.setHex(currentColor);
+    });
+    colorPreview.style.background = `rgb(${r},${g},${b})`;
+}
+
+rSlider.addEventListener('input', updateColor);
+gSlider.addEventListener('input', updateColor);
+bSlider.addEventListener('input', updateColor);
+
+const colorMenu = document.getElementById('color-menu');
+const colorToggle = document.getElementById('color-toggle');
+colorToggle.addEventListener('click', () => {
+    colorMenu.classList.toggle('expanded');
+    colorToggle.textContent = colorMenu.classList.contains('expanded') ? '颜色 ▴' : '颜色 ▾';
+});
+
+function animate() {
+    requestAnimationFrame(animate);
+
+    cameraAngle += 0.001;
+    camera.position.x = Math.sin(cameraAngle) * 6;
+    camera.position.z = Math.cos(cameraAngle) * 6;
+    camera.position.y = 2;
+    camera.lookAt(0, 0, 0);
+
+    if(isFist) heartAngle += 0.01;
+    if(isTwoHands){
+        saturnAngle += 0.008;
+        ringAngle += 0.015;
+    }
+    if(isTwoFists){
+        lastTwoFistsTime = Date.now();
+        treeConvergeProgress = Math.min(1, treeConvergeProgress + 0.008);
+        treeAngle += 0.015;
+    } else {
+        treeConvergeProgress = Math.max(0, treeConvergeProgress - 0.005);
+    }
+
+    const time = Date.now() * 0.001;
+
+    for (let i = 0; i < particleCount; i++) {
+        if(isTwoFists && treeConvergeProgress > 0){
+            const tp = christmasTreePoints[i];
+            const rx = tp.x * Math.cos(treeAngle) - tp.z * Math.sin(treeAngle);
+            const rz = tp.x * Math.sin(treeAngle) + tp.z * Math.cos(treeAngle);
+            
+            const baseTargetX = rx * 1.5;
+            const baseTargetY = tp.y * 1.5;
+            const baseTargetZ = -rz * 1.5;
+            
+            const floatOffsetX = Math.sin(time * 2 + i * 0.1) * 0.05 * (1 - treeConvergeProgress * 0.7);
+            const floatOffsetY = Math.cos(time * 1.5 + i * 0.15) * 0.05 * (1 - treeConvergeProgress * 0.7);
+            const floatOffsetZ = Math.sin(time * 1.8 + i * 0.12) * 0.03 * (1 - treeConvergeProgress * 0.7);
+            
+            const targetX = baseTargetX + floatOffsetX;
+            const targetY = baseTargetY + floatOffsetY;
+            const targetZ = baseTargetZ + floatOffsetZ;
+            
+            const convergeSpeed = 0.03 + treeConvergeProgress * 0.05;
+            pos[i*3] += (targetX - pos[i*3]) * convergeSpeed;
+            pos[i*3+1] += (targetY - pos[i*3+1]) * convergeSpeed;
+            pos[i*3+2] += (targetZ - pos[i*3+2]) * convergeSpeed;
+            
+            const twinkle = 0.8 + Math.sin(time * 3 + i * 0.2) * 0.2;
+            
+            let glowSize = 0.12;
+            let glowOpacity = 0.95;
+            
+            if (tp.color === 'star') {
+                particleMeshes[i].material.map = glowTextures.star;
+                particleMeshes[i].material.color.setHex(0xFFFF00);
+                glowSize = 0.18 * twinkle;
+                glowOpacity = 1;
+            } else if (tp.color === 'red') {
+                particleMeshes[i].material.map = glowTextures.red;
+                particleMeshes[i].material.color.setHex(0xFF2222);
+                glowSize = 0.14 * twinkle;
+                glowOpacity = 0.95;
+            } else if (tp.color === 'gold') {
+                particleMeshes[i].material.map = glowTextures.gold;
+                particleMeshes[i].material.color.setHex(0xFFFF88);
+                glowSize = 0.16 * twinkle;
+                glowOpacity = 0.95;
+            } else if (tp.color === 'silver') {
+                particleMeshes[i].material.map = glowTextures.silver;
+                particleMeshes[i].material.color.setHex(0xE0E0E0);
+                glowSize = 0.15 * (0.7 + Math.sin(time * 5 + i * 0.3) * 0.3);
+                glowOpacity = 0.9;
+            } else if (tp.color === 'blue') {
+                particleMeshes[i].material.map = glowTextures.blue;
+                particleMeshes[i].material.color.setHex(0x6496FF);
+                glowSize = 0.15 * (0.7 + Math.sin(time * 5 + i * 0.3) * 0.3);
+                glowOpacity = 0.9;
+            } else if (tp.color === 'pink') {
+                particleMeshes[i].material.map = glowTextures.pink;
+                particleMeshes[i].material.color.setHex(0xFF96C8);
+                glowSize = 0.15 * (0.7 + Math.sin(time * 5 + i * 0.3) * 0.3);
+                glowOpacity = 0.9;
+            } else if (tp.color === 'cyan') {
+                particleMeshes[i].material.map = glowTextures.cyan;
+                particleMeshes[i].material.color.setHex(0x64FFFF);
+                glowSize = 0.15 * (0.7 + Math.sin(time * 5 + i * 0.3) * 0.3);
+                glowOpacity = 0.9;
+            } else {
+                particleMeshes[i].material.map = glowTextures.green;
+                particleMeshes[i].material.color.setHex(0x00AA00);
+                glowSize = 0.11 * twinkle;
+                glowOpacity = 0.9;
+            }
+            
+            particleMeshes[i].scale.set(glowSize, glowSize, 1);
+            particleMeshes[i].material.opacity = glowOpacity;
+        } else if(isTwoHands){
+            const sp = saturnPoints[i];
+            const rx = sp.x * Math.cos(saturnAngle) - sp.z * Math.sin(saturnAngle);
+            const rz = sp.x * Math.sin(saturnAngle) + sp.z * Math.cos(saturnAngle);
+            const targetX = handX + rx * 5.0;
+            const targetY = handY + sp.y * 5.0;
+            const targetZ = handZ - rz * 2.6;
+            pos[i*3] += (targetX - pos[i*3]) * 0.4;
+            pos[i*3+1] += (targetY - pos[i*3+1]) * 0.4;
+            pos[i*3+2] += (targetZ - pos[i*3+2]) * 0.4;
+            particleMeshes[i].material.map = glowTextures.gold;
+            particleMeshes[i].material.color.setHex(0xC9A857);
+            particleMeshes[i].scale.set(0.12, 0.12, 1);
+            particleMeshes[i].material.opacity = 0.95;
+        } else if(isFist){
+            pos[i*3] += (heartPoints[i].x * Math.cos(heartAngle) - heartPoints[i].z * Math.sin(heartAngle) - pos[i*3]) * 0.12;
+            pos[i*3+1] += (heartPoints[i].y - pos[i*3+1]) * 0.12;
+            pos[i*3+2] += (heartPoints[i].x * Math.sin(heartAngle) + heartPoints[i].z * Math.cos(heartAngle) - pos[i*3+2]) * 0.12;
+            particleMeshes[i].material.map = glowTextures.default;
+            particleMeshes[i].material.color.setHex(currentColor);
+            particleMeshes[i].scale.set(0.12, 0.12, 1);
+            particleMeshes[i].material.opacity = 0.95;
+        }else{
+            let dx = handX - pos[i*3];
+            let dy = handY - pos[i*3+1];
+            let dz = -pos[i*3+2];
+            let dist = Math.hypot(dx, dy, dz);
+            if(dist < 2.5){
+                vel[i*3] += (Math.random() - 0.5) * 0.2;
+                vel[i*3+1] += (Math.random() - 0.5) * 0.2;
+                vel[i*3+2] += (Math.random() - 0.5) * 0.2;
+            }
+            vel[i*3] *= 0.95;
+            vel[i*3+1] *= 0.95;
+            vel[i*3+2] *= 0.95;
+            pos[i*3] += vel[i*3];
+            pos[i*3+1] += vel[i*3+1];
+            pos[i*3+2] += vel[i*3+2];
+            particleMeshes[i].material.map = glowTextures.default;
+            particleMeshes[i].material.color.setHex(currentColor);
+            particleMeshes[i].scale.set(0.12, 0.12, 1);
+            particleMeshes[i].material.opacity = 0.95;
+        }
+        particleMeshes[i].position.set(pos[i*3], pos[i*3+1], pos[i*3+2]);
+    }
+
+    if (isTwoFists) {
+        snowParticles.visible = true;
+        const snowPos = snowGeometry.attributes.position.array;
+        for (let i = 0; i < snowCount; i++) {
+            snowPos[i * 3] += snowVelocities[i * 3] + Math.sin(time * 2 + i * 0.1) * 0.01;
+            snowPos[i * 3 + 1] += snowVelocities[i * 3 + 1];
+            snowPos[i * 3 + 2] += snowVelocities[i * 3 + 2] + Math.cos(time * 1.5 + i * 0.15) * 0.01;
+            
+            if (snowPos[i * 3 + 1] < -3) {
+                snowPos[i * 3] = (Math.random() - 0.5) * 10;
+                snowPos[i * 3 + 1] = 6;
+                snowPos[i * 3 + 2] = (Math.random() - 0.5) * 10;
+            }
+        }
+        snowGeometry.attributes.position.needsUpdate = true;
+        snowParticles.position.set(0, 0, 0);
+    } else {
+        snowParticles.visible = false;
+    }
+    
+    renderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>
